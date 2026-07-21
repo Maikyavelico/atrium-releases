@@ -1,4 +1,4 @@
-use rusqlite::Connection;
+﻿use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
@@ -14,20 +14,20 @@ const DB_SUBDIR_NAME: &str = "ServidorClinica";
 /// que NÃO é o caminho do Electron — por isso usamos só o pai desse diretório (o roaming %APPDATA%
 /// em si) como base e montamos "ClinicaAlpha/ServidorClinica" manualmente, preservando o caminho
 /// exato para não perder acesso ao banco já gravado pelos usuários.
-pub(crate) fn user_data_dir(app: &AppHandle) -> PathBuf {
+pub(crate) fn user_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let identifier_dir = app
         .path()
         .app_data_dir()
-        .expect("não foi possível resolver o diretório de dados do Tauri");
+        .map_err(|e| format!("não foi possível resolver o diretório de dados do Tauri: {e}"))?;
     let roaming_base = identifier_dir
         .parent()
-        .expect("app_data_dir do Tauri sem diretório pai")
+        .ok_or_else(|| "app_data_dir do Tauri sem diretório pai".to_string())?
         .to_path_buf();
-    roaming_base.join(APP_DATA_DIR_NAME)
+    Ok(roaming_base.join(APP_DATA_DIR_NAME))
 }
 
-pub(crate) fn app_data_dir(app: &AppHandle) -> PathBuf {
-    user_data_dir(app).join(DB_SUBDIR_NAME)
+pub(crate) fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(user_data_dir(app)?.join(DB_SUBDIR_NAME))
 }
 
 /// Abre (ou cria) o clinica.db. Se só existir o clinica.db.enc (checkpoint cifrado
@@ -37,27 +37,29 @@ pub(crate) fn app_data_dir(app: &AppHandle) -> PathBuf {
 /// ainda não foi portada para o lado Rust; até lá, feche o Electron normalmente
 /// (checkpoint limpo) e abra-o pelo menos uma vez antes de rodar via Tauri, ou
 /// decifre manualmente o .enc antes de usar esta build.
-pub fn open_connection(app: &AppHandle) -> Connection {
-    let dir = app_data_dir(app);
-    std::fs::create_dir_all(&dir).expect("não foi possível criar o diretório de dados");
+pub fn open_connection(app: &AppHandle) -> Result<Connection, String> {
+    let dir = app_data_dir(app)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("não foi possível criar o diretório de dados em {dir:?}: {e}"))?;
 
     let db_path = dir.join("clinica.db");
     let enc_path = dir.join("clinica.db.enc");
 
     if !db_path.exists() && enc_path.exists() {
-        panic!(
+        return Err(format!(
             "clinica.db não encontrado, mas existe um checkpoint cifrado em {:?}. \
              A decifragem AES-256-GCM/DPAPI ainda não foi portada para Rust — abra o \
              Electron normalmente uma vez para restaurar o clinica.db em texto plano \
              antes de rodar via Tauri.",
             enc_path
-        );
+        ));
     }
 
-    let conn = Connection::open(&db_path).expect("falha ao abrir clinica.db");
-    init_schema(&conn);
+    let conn = Connection::open(&db_path)
+        .map_err(|e| format!("falha ao abrir clinica.db em {db_path:?}: {e}"))?;
+    init_schema(&conn)?;
     seed_admin(&conn);
-    conn
+    Ok(conn)
 }
 
 /// Equivalente ao seed do admin inicial em main.cjs: cria login "admin" /
@@ -97,7 +99,7 @@ pub(crate) fn seed_admin(conn: &Connection) {
     }
 }
 
-pub(crate) fn init_schema(conn: &Connection) {
+pub(crate) fn init_schema(conn: &Connection) -> Result<(), String> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS collaborators (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,7 +117,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela collaborators");
+    .map_err(|e| format!("falha ao criar tabela collaborators: {e}"))?;
 
     // Migrações leves — replicam os `ALTER TABLE ... ADD COLUMN` idempotentes do
     // main.cjs; erro (coluna já existe) é ignorado de propósito.
@@ -178,7 +180,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela patients");
+    .map_err(|e| format!("falha ao criar tabela patients: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS medical_profiles (
@@ -194,7 +196,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela medical_profiles");
+    .map_err(|e| format!("falha ao criar tabela medical_profiles: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS social_contacts (
@@ -207,7 +209,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela social_contacts");
+    .map_err(|e| format!("falha ao criar tabela social_contacts: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS medical_records (
@@ -224,7 +226,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela medical_records");
+    .map_err(|e| format!("falha ao criar tabela medical_records: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS evolutions (
@@ -241,7 +243,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela evolutions");
+    .map_err(|e| format!("falha ao criar tabela evolutions: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS medical_evolution_addendums (
@@ -255,7 +257,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela medical_evolution_addendums");
+    .map_err(|e| format!("falha ao criar tabela medical_evolution_addendums: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS vitals_daily (
@@ -271,7 +273,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela vitals_daily");
+    .map_err(|e| format!("falha ao criar tabela vitals_daily: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS prescriptions (
@@ -287,7 +289,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela prescriptions");
+    .map_err(|e| format!("falha ao criar tabela prescriptions: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS administrations_log (
@@ -303,7 +305,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela administrations_log");
+    .map_err(|e| format!("falha ao criar tabela administrations_log: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS trichotomies (
@@ -317,7 +319,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela trichotomies");
+    .map_err(|e| format!("falha ao criar tabela trichotomies: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS nursing_alerts (
@@ -332,7 +334,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela nursing_alerts");
+    .map_err(|e| format!("falha ao criar tabela nursing_alerts: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS special_prescriptions (
@@ -351,7 +353,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela special_prescriptions");
+    .map_err(|e| format!("falha ao criar tabela special_prescriptions: {e}"))?;
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_special_presc_patient ON special_prescriptions(patient_id)", []);
 
     conn.execute(
@@ -362,7 +364,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela farm_estoque");
+    .map_err(|e| format!("falha ao criar tabela farm_estoque: {e}"))?;
     // Seed de medicamentos psiquiátricos comuns (só se vazio), igual ao Electron.
     let farm_estoque_count: i64 = conn.query_row("SELECT COUNT(*) FROM farm_estoque", [], |r| r.get(0)).unwrap_or(1);
     if farm_estoque_count == 0 {
@@ -391,7 +393,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela farm_demandas_falta");
+    .map_err(|e| format!("falha ao criar tabela farm_demandas_falta: {e}"))?;
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_demanda_tipo ON farm_demandas_falta(tipo_demanda, status)", []);
 
     conn.execute(
@@ -404,7 +406,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela farm_produtos");
+    .map_err(|e| format!("falha ao criar tabela farm_produtos: {e}"))?;
     for stmt in [
         "ALTER TABLE farm_produtos ADD COLUMN tipo TEXT DEFAULT 'Medicamento'",
         "ALTER TABLE farm_produtos ADD COLUMN principio_ativo TEXT",
@@ -433,7 +435,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela farm_movimentacoes");
+    .map_err(|e| format!("falha ao criar tabela farm_movimentacoes: {e}"))?;
     let _ = conn.execute("ALTER TABLE farm_movimentacoes ADD COLUMN lote TEXT", []);
     let _ = conn.execute("ALTER TABLE farm_movimentacoes ADD COLUMN validade TEXT", []);
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_farm_mov_produto ON farm_movimentacoes(produto_id)", []);
@@ -457,7 +459,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela pharmacy_items");
+    .map_err(|e| format!("falha ao criar tabela pharmacy_items: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pharmacy_movements (
@@ -472,7 +474,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela pharmacy_movements");
+    .map_err(|e| format!("falha ao criar tabela pharmacy_movements: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pharmacy_requests (
@@ -486,7 +488,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela pharmacy_requests");
+    .map_err(|e| format!("falha ao criar tabela pharmacy_requests: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pharmacy_dispensations (
@@ -500,7 +502,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela pharmacy_dispensations");
+    .map_err(|e| format!("falha ao criar tabela pharmacy_dispensations: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS clinica_dados (
@@ -515,7 +517,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela clinica_dados");
+    .map_err(|e| format!("falha ao criar tabela clinica_dados: {e}"))?;
 
     // ===================== RH — Ponto / Escalas / Atestados =====================
 
@@ -529,7 +531,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela work_schedules");
+    .map_err(|e| format!("falha ao criar tabela work_schedules: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS time_records (
@@ -558,7 +560,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela time_records");
+    .map_err(|e| format!("falha ao criar tabela time_records: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS ponto_justifications (
@@ -575,7 +577,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela ponto_justifications");
+    .map_err(|e| format!("falha ao criar tabela ponto_justifications: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS medical_certificates (
@@ -597,7 +599,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela medical_certificates");
+    .map_err(|e| format!("falha ao criar tabela medical_certificates: {e}"))?;
 
     // ===================== Internação — Nova Admissão =====================
 
@@ -608,7 +610,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela rooms");
+    .map_err(|e| format!("falha ao criar tabela rooms: {e}"))?;
 
     // Não semeada (igual ao Electron) — depende de uma tela de gestão de
     // quartos/leitos que ainda não existe em src/pages (nenhum resultado para
@@ -625,7 +627,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela beds");
+    .map_err(|e| format!("falha ao criar tabela beds: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS fin_convenios (
@@ -640,7 +642,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela fin_convenios");
+    .map_err(|e| format!("falha ao criar tabela fin_convenios: {e}"))?;
     // Seed idempotente das operadoras (igual ao Electron) — sem isso o combo
     // "Convênio" da admissão fica permanentemente vazio.
     let fin_convenios_count: i64 = conn.query_row("SELECT COUNT(*) FROM fin_convenios", [], |r| r.get(0)).unwrap_or(1);
@@ -670,7 +672,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela fin_responsaveis");
+    .map_err(|e| format!("falha ao criar tabela fin_responsaveis: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS fin_contratos_internacao (
@@ -689,7 +691,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela fin_contratos_internacao");
+    .map_err(|e| format!("falha ao criar tabela fin_contratos_internacao: {e}"))?;
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_contrato_admission ON fin_contratos_internacao(admission_id)", []);
     let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_contrato_resp ON fin_contratos_internacao(responsavel_financeiro_id)", []);
 
@@ -704,7 +706,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela patient_documents");
+    .map_err(|e| format!("falha ao criar tabela patient_documents: {e}"))?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS patient_photos (
@@ -717,5 +719,7 @@ pub(crate) fn init_schema(conn: &Connection) {
         )",
         [],
     )
-    .expect("falha ao criar tabela patient_photos");
+    .map_err(|e| format!("falha ao criar tabela patient_photos: {e}"))?;
+
+    Ok(())
 }

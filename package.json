@@ -1,7 +1,7 @@
 {
   "name": "atrium-gestao-clinica",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.3.2",
   "author": "ATRIUM",
   "description": "ATRIUM — Sistema de Gestão Clínica",
   "type": "module",

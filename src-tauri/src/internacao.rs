@@ -111,7 +111,7 @@ pub fn save_photo(
     db: State<DbState>,
 ) -> Result<SavePhotoResult, String> {
     let format_id = format!("{:03}", patient_id);
-    let photo_dir = crate::db::user_data_dir(&app).join("paciente").join("photos").join(&format_id);
+    let photo_dir = crate::db::user_data_dir(&app)?.join("paciente").join("photos").join(&format_id);
     std::fs::create_dir_all(&photo_dir).map_err(|e| e.to_string())?;
 
     let timestamp = std::time::SystemTime::now()

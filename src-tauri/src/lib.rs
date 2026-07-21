@@ -14,8 +14,52 @@ use db::DbState;
 use std::sync::Mutex;
 use tauri::Manager;
 
+/// Mostra o erro numa caixa de mensagem nativa do Windows, já que em release
+/// (windows_subsystem = "windows") não existe console para stderr/panics —
+/// sem isso, qualquer panic na inicialização vira um "pisca e fecha" silencioso.
+#[cfg(windows)]
+fn show_fatal_error(message: &str) {
+  use std::ffi::OsStr;
+  use std::iter::once;
+  use std::os::windows::ffi::OsStrExt;
+  use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+  let title: Vec<u16> = OsStr::new("ATRIUM - Erro ao iniciar")
+    .encode_wide()
+    .chain(once(0))
+    .collect();
+  let text: Vec<u16> = OsStr::new(message).encode_wide().chain(once(0)).collect();
+  unsafe {
+    MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+  }
+}
+
+#[cfg(not(windows))]
+fn show_fatal_error(message: &str) {
+  eprintln!("[ATRIUM] Erro fatal ao iniciar: {message}");
+}
+
+fn install_panic_hook() {
+  std::panic::set_hook(Box::new(|info| {
+    let message = match info.payload().downcast_ref::<&str>() {
+      Some(s) => s.to_string(),
+      None => match info.payload().downcast_ref::<String>() {
+        Some(s) => s.clone(),
+        None => "erro desconhecido".to_string(),
+      },
+    };
+    let location = info
+      .location()
+      .map(|l| format!(" ({}:{})", l.file(), l.line()))
+      .unwrap_or_default();
+    show_fatal_error(&format!("{message}{location}"));
+  }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  install_panic_hook();
+
   tauri::Builder::default()
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -25,7 +69,16 @@ pub fn run() {
             .build(),
         )?;
       }
-      let conn = db::open_connection(app.handle());
+      let conn = match db::open_connection(app.handle()) {
+        Ok(conn) => conn,
+        Err(e) => {
+          log::error!("[SISTEMA] Falha ao abrir banco de dados: {e}");
+          show_fatal_error(&format!(
+            "Não foi possível abrir o banco de dados:\n\n{e}"
+          ));
+          return Err(e.into());
+        }
+      };
       app.manage(DbState(Mutex::new(conn)));
       app.manage(SessionStore::new());
       Ok(())
